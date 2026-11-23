@@ -5,4 +5,5 @@ export * from "./contracts.js";
 export * from "./lineage.js";
 export * from "./population.js";
 export * from "./qualification.js";
+export * from "./signals.js";
 export * from "./snapshot.js";
