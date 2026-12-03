@@ -1,0 +1,338 @@
+{
+  "schema": "VeraAnchorTrustManipulationCorpusV1",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "case_id": "single-completed-baseline",
+      "policy_requires_outcome": true,
+      "population": {
+        "basis": "provider_complete",
+        "eligible_events": 1,
+        "observed_events": 1
+      },
+      "observations": [
+        {
+          "observation_id": "obs-a",
+          "event_id": "event-a",
+          "occurred_at": "2026-11-21T18:00:00.000Z",
+          "outcome": "completed"
+        }
+      ],
+      "relations": [],
+      "expected": {
+        "equivalence_groups": 1,
+        "collapsed_observations": 0,
+        "population_coverage": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        },
+        "outcome_coverage": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        },
+        "operational_completion_ratio": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    },
+    {
+      "case_id": "duplicate-completed-proven-same",
+      "policy_requires_outcome": true,
+      "population": {
+        "basis": "provider_complete",
+        "eligible_events": 1,
+        "observed_events": 1
+      },
+      "observations": [
+        {
+          "observation_id": "obs-a",
+          "event_id": "provider-a:event-1",
+          "occurred_at": "2026-11-21T18:00:00.000Z",
+          "outcome": "completed"
+        },
+        {
+          "observation_id": "obs-b",
+          "event_id": "provider-b:event-9",
+          "occurred_at": "2026-11-21T18:10:00.000Z",
+          "outcome": "completed"
+        },
+        {
+          "observation_id": "obs-c",
+          "event_id": "provider-c:event-44",
+          "occurred_at": "2026-11-21T18:20:00.000Z",
+          "outcome": "completed"
+        }
+      ],
+      "relations": [
+        {
+          "left": "obs-a",
+          "right": "obs-b",
+          "state": "proven_same"
+        },
+        {
+          "left": "obs-b",
+          "right": "obs-c",
+          "state": "proven_same"
+        }
+      ],
+      "expected": {
+        "equivalence_groups": 1,
+        "collapsed_observations": 2,
+        "population_coverage": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        },
+        "outcome_coverage": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        },
+        "operational_completion_ratio": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    },
+    {
+      "case_id": "duplicate-failed-proven-same",
+      "policy_requires_outcome": true,
+      "population": {
+        "basis": "provider_complete",
+        "eligible_events": 1,
+        "observed_events": 1
+      },
+      "observations": [
+        {
+          "observation_id": "obs-a",
+          "event_id": "provider-a:event-1",
+          "occurred_at": "2026-11-21T18:00:00.000Z",
+          "outcome": "failed"
+        },
+        {
+          "observation_id": "obs-b",
+          "event_id": "provider-b:event-9",
+          "occurred_at": "2026-11-21T18:10:00.000Z",
+          "outcome": "failed"
+        }
+      ],
+      "relations": [
+        {
+          "left": "obs-a",
+          "right": "obs-b",
+          "state": "proven_same"
+        }
+      ],
+      "expected": {
+        "equivalence_groups": 1,
+        "collapsed_observations": 1,
+        "population_coverage": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        },
+        "outcome_coverage": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        },
+        "operational_completion_ratio": {
+          "status": "ok",
+          "numerator": 0,
+          "denominator": 1
+        }
+      }
+    },
+    {
+      "case_id": "conflicting-equivalent-outcomes",
+      "policy_requires_outcome": true,
+      "population": {
+        "basis": "provider_complete",
+        "eligible_events": 1,
+        "observed_events": 1
+      },
+      "observations": [
+        {
+          "observation_id": "obs-a",
+          "event_id": "provider-a:event-1",
+          "occurred_at": "2026-11-21T18:00:00.000Z",
+          "outcome": "completed"
+        },
+        {
+          "observation_id": "obs-b",
+          "event_id": "provider-b:event-9",
+          "occurred_at": "2026-11-21T18:10:00.000Z",
+          "outcome": "failed"
+        }
+      ],
+      "relations": [
+        {
+          "left": "obs-a",
+          "right": "obs-b",
+          "state": "proven_same"
+        }
+      ],
+      "expected": {
+        "equivalence_groups": 1,
+        "collapsed_observations": 1,
+        "signal_error": "CONFLICTING_EQUIVALENT_OUTCOMES"
+      }
+    },
+    {
+      "case_id": "qualified-unknown-outcome",
+      "policy_requires_outcome": true,
+      "population": {
+        "basis": "provider_complete",
+        "eligible_events": 1,
+        "observed_events": 1
+      },
+      "observations": [
+        {
+          "observation_id": "obs-a",
+          "event_id": "event-a",
+          "occurred_at": "2026-11-21T18:00:00.000Z",
+          "outcome": "unknown"
+        }
+      ],
+      "relations": [],
+      "expected": {
+        "equivalence_groups": 1,
+        "collapsed_observations": 0,
+        "population_coverage": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        },
+        "outcome_coverage": {
+          "status": "ok",
+          "numerator": 0,
+          "denominator": 1
+        },
+        "operational_completion_ratio": {
+          "status": "missing",
+          "reason_code": "NO_QUALIFIED_TERMINAL_OUTCOMES"
+        }
+      }
+    },
+    {
+      "case_id": "outcome-present-but-not-policy-qualified",
+      "policy_requires_outcome": false,
+      "population": {
+        "basis": "provider_complete",
+        "eligible_events": 1,
+        "observed_events": 1
+      },
+      "observations": [
+        {
+          "observation_id": "obs-a",
+          "event_id": "event-a",
+          "occurred_at": "2026-11-21T18:00:00.000Z",
+          "outcome": "completed"
+        }
+      ],
+      "relations": [],
+      "expected": {
+        "equivalence_groups": 1,
+        "collapsed_observations": 0,
+        "population_coverage": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        },
+        "outcome_coverage": {
+          "status": "ok",
+          "numerator": 0,
+          "denominator": 1
+        },
+        "operational_completion_ratio": {
+          "status": "missing",
+          "reason_code": "NO_QUALIFIED_TERMINAL_OUTCOMES"
+        }
+      }
+    },
+    {
+      "case_id": "submitted-success-sample",
+      "policy_requires_outcome": true,
+      "population": {
+        "basis": "submitted_sample",
+        "eligible_events": null,
+        "observed_events": 1
+      },
+      "observations": [
+        {
+          "observation_id": "obs-a",
+          "event_id": "event-a",
+          "occurred_at": "2026-11-21T18:00:00.000Z",
+          "outcome": "completed"
+        }
+      ],
+      "relations": [],
+      "expected": {
+        "equivalence_groups": 1,
+        "collapsed_observations": 0,
+        "population_coverage": {
+          "status": "missing",
+          "reason_code": "POPULATION_NOT_COMPLETE"
+        },
+        "outcome_coverage": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        },
+        "operational_completion_ratio": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    },
+    {
+      "case_id": "provider-complete-mixed-outcomes",
+      "policy_requires_outcome": true,
+      "population": {
+        "basis": "provider_complete",
+        "eligible_events": 2,
+        "observed_events": 2
+      },
+      "observations": [
+        {
+          "observation_id": "obs-a",
+          "event_id": "event-a",
+          "occurred_at": "2026-11-21T18:00:00.000Z",
+          "outcome": "completed"
+        },
+        {
+          "observation_id": "obs-b",
+          "event_id": "event-b",
+          "occurred_at": "2026-11-21T18:10:00.000Z",
+          "outcome": "failed"
+        }
+      ],
+      "relations": [],
+      "expected": {
+        "equivalence_groups": 2,
+        "collapsed_observations": 0,
+        "population_coverage": {
+          "status": "ok",
+          "numerator": 2,
+          "denominator": 2
+        },
+        "outcome_coverage": {
+          "status": "ok",
+          "numerator": 2,
+          "denominator": 2
+        },
+        "operational_completion_ratio": {
+          "status": "ok",
+          "numerator": 1,
+          "denominator": 2
+        }
+      }
+    }
+  ]
+}
