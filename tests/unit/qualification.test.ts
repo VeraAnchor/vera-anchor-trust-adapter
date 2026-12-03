@@ -9,6 +9,7 @@ import {
   type QualificationFindingStatusV1,
   type QualificationFindingV1,
   type TrustObservationV1,
+  type TrustSubjectRoleV1,
 } from "../../src/index.js";
 
 const POLICY: EvidenceQualificationPolicyV1 = {
@@ -19,7 +20,11 @@ const POLICY: EvidenceQualificationPolicyV1 = {
   required_claims: ["subject_binding", "observation_integrity"],
 };
 
-function observation(id: string, eventId = id): TrustObservationV1 {
+function observation(
+  id: string,
+  eventId = id,
+  role: TrustSubjectRoleV1 = "executor"
+): TrustObservationV1 {
   return {
     schema: "TrustObservationV1",
     observation_id: id,
@@ -36,7 +41,7 @@ function observation(id: string, eventId = id): TrustObservationV1 {
         },
         aliases: [],
       },
-      role: "executor",
+      role,
       method: "fixture",
       evidence_refs: ["fixture:binding"],
     },
@@ -244,6 +249,127 @@ describe("trust observation qualification", () => {
     expect(result.equivalence_groups).toEqual([
       { observation_ids: ["obs-a"] },
     ]);
+  });
+
+  it("does not let conflicting lineage on an unqualified observation suppress qualified evidence", () => {
+    const result = qualifyTrustObservationsV1(
+      [observation("obs-a"), observation("obs-b")],
+      lineage(
+        relation("obs-a", "obs-b", "proven_same"),
+        relation("obs-a", "obs-b", "proven_different")
+      ),
+      qualifiedFindings("obs-a"),
+      POLICY
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.decisions).toMatchObject([
+      {
+        observation_id: "obs-a",
+        status: "qualified",
+      },
+      {
+        observation_id: "obs-b",
+        status: "unavailable",
+      },
+    ]);
+    expect(result.equivalence_groups).toEqual([
+      { observation_ids: ["obs-a"] },
+    ]);
+  });
+
+  it("does not let incompatible proven-same lineage on an unqualified observation suppress qualified evidence", () => {
+    const result = qualifyTrustObservationsV1(
+      [
+        observation("obs-a", "event-a", "executor"),
+        observation("obs-b", "event-b", "requester"),
+      ],
+      lineage(relation("obs-a", "obs-b", "proven_same")),
+      qualifiedFindings("obs-a"),
+      POLICY
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.decisions).toMatchObject([
+      {
+        observation_id: "obs-a",
+        status: "qualified",
+      },
+      {
+        observation_id: "obs-b",
+        status: "unavailable",
+      },
+    ]);
+    expect(result.equivalence_groups).toEqual([
+      { observation_ids: ["obs-a"] },
+    ]);
+  });
+
+  it("still rejects conflicting lineage among qualified observations", () => {
+    const result = qualifyTrustObservationsV1(
+      [observation("obs-a"), observation("obs-b")],
+      lineage(
+        relation("obs-a", "obs-b", "proven_same"),
+        relation("obs-a", "obs-b", "proven_different")
+      ),
+      [
+        ...qualifiedFindings("obs-a"),
+        ...qualifiedFindings("obs-b"),
+      ],
+      POLICY
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      code: "LINEAGE_RELATION_CONFLICT",
+      observation_ids: ["obs-a", "obs-b"],
+    });
+  });
+
+  it("still rejects transitive contradictions among qualified observations", () => {
+    const result = qualifyTrustObservationsV1(
+      [
+        observation("obs-a"),
+        observation("obs-b"),
+        observation("obs-c"),
+      ],
+      lineage(
+        relation("obs-a", "obs-b", "proven_same"),
+        relation("obs-b", "obs-c", "proven_same"),
+        relation("obs-a", "obs-c", "proven_different")
+      ),
+      [
+        ...qualifiedFindings("obs-a"),
+        ...qualifiedFindings("obs-b"),
+        ...qualifiedFindings("obs-c"),
+      ],
+      POLICY
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      code: "LINEAGE_CONTRADICTION",
+      observation_ids: ["obs-a", "obs-c"],
+    });
+  });
+
+  it("still rejects structurally unknown lineage references before qualification", () => {
+    const result = qualifyTrustObservationsV1(
+      [observation("obs-a")],
+      lineage(relation("obs-a", "obs-missing", "proven_same")),
+      qualifiedFindings("obs-a"),
+      POLICY
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      code: "UNKNOWN_OBSERVATION_REFERENCE",
+      observation_ids: ["obs-a", "obs-missing"],
+    });
   });
 
   it("does not let repeated pass findings create additional influence", () => {

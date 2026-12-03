@@ -1,7 +1,7 @@
 // ============================================================================
 // File: src/lineage.ts
 // Purpose:
-//   Deterministically group observations proven to represent the same event.
+//   Deterministically validate and group trust-observation lineage.
 // ============================================================================
 
 import type {
@@ -14,14 +14,25 @@ export type ObservationEquivalenceGroupV1 = Readonly<{
   observation_ids: readonly string[];
 }>;
 
-export type ObservationGroupingFailureCodeV1 =
+export type ObservationLineageStructuralFailureCodeV1 =
   | "INVALID_OBSERVATION"
   | "DUPLICATE_OBSERVATION_ID"
   | "UNKNOWN_OBSERVATION_REFERENCE"
-  | "SELF_LINEAGE_RELATION"
+  | "SELF_LINEAGE_RELATION";
+
+export type ObservationGroupingFailureCodeV1 =
+  | ObservationLineageStructuralFailureCodeV1
   | "LINEAGE_RELATION_CONFLICT"
   | "LINEAGE_CONTRADICTION"
   | "INCOMPATIBLE_PROVEN_SAME_RELATION";
+
+export type ObservationLineageValidationResultV1 =
+  | Readonly<{ ok: true }>
+  | Readonly<{
+      ok: false;
+      code: ObservationLineageStructuralFailureCodeV1;
+      observation_ids?: readonly string[];
+    }>;
 
 export type ObservationGroupingResultV1 =
   | Readonly<{
@@ -31,6 +42,23 @@ export type ObservationGroupingResultV1 =
   | Readonly<{
       ok: false;
       code: ObservationGroupingFailureCodeV1;
+      observation_ids?: readonly string[];
+    }>;
+
+type PreparedLineageV1 = Readonly<{
+  observations: ReadonlyMap<string, TrustObservationV1>;
+  relations: readonly Readonly<{
+    left: string;
+    right: string;
+    state: EvidenceCorrelationStateV1;
+  }>[];
+}>;
+
+type PreparedLineageResultV1 =
+  | Readonly<{ ok: true; prepared: PreparedLineageV1 }>
+  | Readonly<{
+      ok: false;
+      code: ObservationLineageStructuralFailureCodeV1;
       observation_ids?: readonly string[];
     }>;
 
@@ -79,11 +107,10 @@ function sameContext(
   );
 }
 
-export function groupTrustObservationsV1(
+function prepareLineageV1(
   observations: readonly TrustObservationV1[],
   lineage: EvidenceLineageV1
-): ObservationGroupingResultV1 {
-  const parent = new Map<string, string>();
+): PreparedLineageResultV1 {
   const byId = new Map<string, TrustObservationV1>();
 
   for (const observation of observations) {
@@ -92,7 +119,7 @@ export function groupTrustObservationsV1(
     if (!id || !observation.event_id.trim()) {
       return { ok: false, code: "INVALID_OBSERVATION" };
     }
-    if (parent.has(id)) {
+    if (byId.has(id)) {
       return {
         ok: false,
         code: "DUPLICATE_OBSERVATION_ID",
@@ -100,8 +127,70 @@ export function groupTrustObservationsV1(
       };
     }
 
-    parent.set(id, id);
     byId.set(id, observation);
+  }
+
+  const relations: Array<{
+    left: string;
+    right: string;
+    state: EvidenceCorrelationStateV1;
+  }> = [];
+
+  for (const relation of lineage.relations) {
+    const left = relation.left_observation_id.trim();
+    const right = relation.right_observation_id.trim();
+
+    if (!byId.has(left) || !byId.has(right)) {
+      return {
+        ok: false,
+        code: "UNKNOWN_OBSERVATION_REFERENCE",
+        observation_ids: [left, right],
+      };
+    }
+    if (left === right) {
+      return {
+        ok: false,
+        code: "SELF_LINEAGE_RELATION",
+        observation_ids: [left],
+      };
+    }
+
+    relations.push({
+      left,
+      right,
+      state: relation.state,
+    });
+  }
+
+  return {
+    ok: true,
+    prepared: {
+      observations: byId,
+      relations,
+    },
+  };
+}
+
+export function validateTrustObservationLineageV1(
+  observations: readonly TrustObservationV1[],
+  lineage: EvidenceLineageV1
+): ObservationLineageValidationResultV1 {
+  const prepared = prepareLineageV1(observations, lineage);
+  return prepared.ok ? { ok: true } : prepared;
+}
+
+export function groupTrustObservationsV1(
+  observations: readonly TrustObservationV1[],
+  lineage: EvidenceLineageV1
+): ObservationGroupingResultV1 {
+  const prepared = prepareLineageV1(observations, lineage);
+  if (!prepared.ok) return prepared;
+
+  const byId = prepared.prepared.observations;
+  const parent = new Map<string, string>();
+
+  for (const id of byId.keys()) {
+    parent.set(id, id);
   }
 
   function find(id: string): string {
@@ -135,28 +224,10 @@ export function groupTrustObservationsV1(
     }>
   >();
 
-  for (const relation of lineage.relations) {
-    const left = relation.left_observation_id.trim();
-    const right = relation.right_observation_id.trim();
-
-    if (!parent.has(left) || !parent.has(right)) {
-      return {
-        ok: false,
-        code: "UNKNOWN_OBSERVATION_REFERENCE",
-        observation_ids: [left, right],
-      };
-    }
-    if (left === right) {
-      return {
-        ok: false,
-        code: "SELF_LINEAGE_RELATION",
-        observation_ids: [left],
-      };
-    }
-
+  for (const relation of prepared.prepared.relations) {
     if (relation.state === "proven_same") {
-      const leftObservation = byId.get(left);
-      const rightObservation = byId.get(right);
+      const leftObservation = byId.get(relation.left);
+      const rightObservation = byId.get(relation.right);
 
       if (
         !leftObservation ||
@@ -166,12 +237,15 @@ export function groupTrustObservationsV1(
         return {
           ok: false,
           code: "INCOMPATIBLE_PROVEN_SAME_RELATION",
-          observation_ids: [...pair(left, right)],
+          observation_ids: [...pair(relation.left, relation.right)],
         };
       }
     }
 
-    const [canonicalLeft, canonicalRight] = pair(left, right);
+    const [canonicalLeft, canonicalRight] = pair(
+      relation.left,
+      relation.right
+    );
     const key = pairKey(canonicalLeft, canonicalRight);
     const existing = relations.get(key);
     const state = mergeState(existing?.state, relation.state);

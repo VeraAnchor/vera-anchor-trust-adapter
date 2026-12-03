@@ -17,9 +17,9 @@ import type {
   TrustObservationKindV1,
   TrustObservationV1,
 } from "./contracts.js";
-
 import {
   groupTrustObservationsV1,
+  validateTrustObservationLineageV1,
   type ObservationEquivalenceGroupV1,
   type ObservationGroupingFailureCodeV1,
 } from "./lineage.js";
@@ -188,7 +188,10 @@ export function qualifyTrustObservationsV1(
     return { ok: false, code: "INVALID_POLICY" };
   }
 
-  const lineageValidation = groupTrustObservationsV1(observations, lineage);
+  const lineageValidation = validateTrustObservationLineageV1(
+    observations,
+    lineage
+  );
   if (!lineageValidation.ok) return lineageValidation;
 
   const observationIds = new Set(
@@ -260,11 +263,17 @@ export function qualifyTrustObservationsV1(
 
   const qualifiedLineage: EvidenceLineageV1 = {
     schema: "EvidenceLineageV1",
-    relations: lineage.relations.filter(
-      (relation) =>
-        qualifiedIds.has(relation.left_observation_id) &&
-        qualifiedIds.has(relation.right_observation_id)
-    ),
+    relations: lineage.relations
+      .filter(
+        (relation) =>
+          qualifiedIds.has(relation.left_observation_id.trim()) &&
+          qualifiedIds.has(relation.right_observation_id.trim())
+      )
+      .map((relation) => ({
+        ...relation,
+        left_observation_id: relation.left_observation_id.trim(),
+        right_observation_id: relation.right_observation_id.trim(),
+      })),
   };
 
   const grouping = groupTrustObservationsV1(
