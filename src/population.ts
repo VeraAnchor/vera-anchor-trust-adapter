@@ -9,7 +9,6 @@ import type {
   PopulationStatementV1,
   TrustObservationV1,
 } from "./contracts.js";
-
 import type { QualificationResultV1 } from "./qualification.js";
 
 export type PopulationAccountingFailureCodeV1 =
@@ -47,26 +46,31 @@ function validDeclaration(declaration: PopulationDeclarationV1): boolean {
     return false;
   }
 
-  if (declaration.basis === "provider_complete") {
-    return (
-      declaration.eligible_events !== null &&
-      declaration.observed_events !== null &&
-      declaration.observed_events <= declaration.eligible_events
-    );
+  switch (declaration.basis) {
+    case "complete":
+      return (
+        declaration.eligible_events !== null &&
+        declaration.observed_events !== null &&
+        declaration.observed_events === declaration.eligible_events
+      );
+    case "provider_complete":
+      return (
+        declaration.eligible_events !== null &&
+        declaration.observed_events !== null &&
+        declaration.observed_events <= declaration.eligible_events
+      );
+    case "submitted_sample":
+    case "discovered_public":
+      return (
+        declaration.eligible_events === null &&
+        declaration.observed_events !== null
+      );
+    case "unknown":
+      return (
+        declaration.eligible_events === null &&
+        declaration.observed_events === null
+      );
   }
-
-  if (declaration.basis === "submitted_sample") {
-    return (
-      declaration.eligible_events === null &&
-      declaration.observed_events !== null
-    );
-  }
-
-  return (
-    declaration.basis === "unknown" &&
-    declaration.eligible_events === null &&
-    declaration.observed_events === null
-  );
 }
 
 function sameOptional(left: string | undefined, right: string | undefined) {

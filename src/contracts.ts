@@ -151,8 +151,10 @@ export type ObservationQualificationDecisionV1 = Readonly<{
 }>;
 
 export type PopulationBasisV1 =
+  | "complete"
   | "provider_complete"
   | "submitted_sample"
+  | "discovered_public"
   | "unknown";
 
 export type PopulationDeclarationV1 = Readonly<{

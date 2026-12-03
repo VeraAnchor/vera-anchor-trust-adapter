@@ -400,19 +400,44 @@ function normalizePopulation(
     throw new TypeError("Invalid population statement.");
   }
 
-  if (
-    (population.basis === "provider_complete" &&
-      (population.eligible_events === null ||
+  switch (population.basis) {
+    case "complete":
+      if (
+        population.eligible_events === null ||
         population.observed_events === null ||
-        population.observed_events > population.eligible_events)) ||
-    (population.basis === "submitted_sample" &&
-      (population.eligible_events !== null ||
-        population.observed_events === null)) ||
-    (population.basis === "unknown" &&
-      (population.eligible_events !== null ||
-        population.observed_events !== null))
-  ) {
-    throw new TypeError("Invalid population basis.");
+        population.observed_events !== population.eligible_events
+      ) {
+        throw new TypeError("Invalid population basis.");
+      }
+      break;
+    case "provider_complete":
+      if (
+        population.eligible_events === null ||
+        population.observed_events === null ||
+        population.observed_events > population.eligible_events
+      ) {
+        throw new TypeError("Invalid population basis.");
+      }
+      break;
+    case "submitted_sample":
+    case "discovered_public":
+      if (
+        population.eligible_events !== null ||
+        population.observed_events === null
+      ) {
+        throw new TypeError("Invalid population basis.");
+      }
+      break;
+    case "unknown":
+      if (
+        population.eligible_events !== null ||
+        population.observed_events !== null
+      ) {
+        throw new TypeError("Invalid population basis.");
+      }
+      break;
+    default:
+      throw new TypeError("Invalid population basis.");
   }
 
   return {

@@ -8,6 +8,7 @@ import { computeDomainSeparatedSha3_512V1 } from "./canonical.js";
 import type {
   ExecutionOutcomeStateV1,
   ObservationQualificationDecisionV1,
+  PopulationBasisV1,
 } from "./contracts.js";
 import {
   QUALIFIED_EVIDENCE_SNAPSHOT_DOMAIN_SEPARATOR_V1,
@@ -67,7 +68,7 @@ export type VeraAnchorSignalSnapshotV1 = Readonly<{
   schema: "VeraAnchorSignalSnapshotV1";
   source_snapshot_digest: string;
   effective_at: string;
-  population_basis: "provider_complete" | "submitted_sample" | "unknown";
+  population_basis: PopulationBasisV1;
   signals: readonly VeraAnchorSignalV1[];
 }>;
 
@@ -105,11 +106,11 @@ function hasPassedOutcomeClaim(
 }
 
 function populationCoverageSignal(
-  basis: VeraAnchorSignalSnapshotV1["population_basis"],
+  basis: PopulationBasisV1,
   eligible: number | null,
   observed: number | null
 ): VeraAnchorSignalV1 {
-  if (basis !== "provider_complete") {
+  if (basis !== "complete" && basis !== "provider_complete") {
     return {
       id: "veraanchor.evidence.population_coverage",
       category: "assurance",
@@ -175,6 +176,16 @@ export function extractVeraAnchorSignalsV1(
   }
 
   const population = payload.population;
+
+  if (
+    population.basis !== "complete" &&
+    population.basis !== "provider_complete" &&
+    population.basis !== "submitted_sample" &&
+    population.basis !== "discovered_public" &&
+    population.basis !== "unknown"
+  ) {
+    return { ok: false, code: "INVALID_SNAPSHOT" };
+  }
 
   if (
     !safeCount(population.projected_observations) ||
