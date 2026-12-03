@@ -8,6 +8,7 @@ import type {
   EvidenceCorrelationStateV1,
   EvidenceLineageV1,
   EvidenceQualificationPolicyV1,
+  ExecutionOutcomeV1,
   ObservationQualificationDecisionV1,
   PopulationStatementV1,
   QualificationClaimDecisionV1,
@@ -17,7 +18,6 @@ import type {
   TrustSubjectRoleV1,
   TrustSubjectV1,
 } from "./contracts.js";
-
 import { computeDomainSeparatedSha3_512V1 } from "./canonical.js";
 import {
   groupTrustObservationsV1,
@@ -180,6 +180,7 @@ function normalizeSubject(subject: TrustSubjectV1): TrustSubjectV1 {
   for (const raw of subject.aliases) {
     const alias = normalizeIdentifier(raw);
     const key = identifierKey(alias);
+
     if (key !== identifierKey(primary)) aliases.set(key, alias);
   }
 
@@ -247,6 +248,25 @@ function normalizeScope(scope: TrustScopeV1): TrustScopeV1 {
   };
 }
 
+function normalizeOutcome(outcome: ExecutionOutcomeV1): ExecutionOutcomeV1 {
+  if (
+    outcome.schema !== "ExecutionOutcomeV1" ||
+    outcome.basis !== "operational_lifecycle" ||
+    (outcome.state !== "completed" &&
+      outcome.state !== "failed" &&
+      outcome.state !== "unknown")
+  ) {
+    throw new TypeError("Invalid execution outcome.");
+  }
+
+  return {
+    schema: "ExecutionOutcomeV1",
+    state: outcome.state,
+    basis: "operational_lifecycle",
+    evidence_refs: refs(outcome.evidence_refs),
+  };
+}
+
 function normalizeObservation(
   observation: TrustObservationV1
 ): TrustObservationV1 {
@@ -274,6 +294,9 @@ function normalizeObservation(
       evidence_refs: refs(observation.subject_binding.evidence_refs),
     },
     scope: normalizeScope(observation.scope),
+    ...(observation.outcome === undefined
+      ? {}
+      : { outcome: normalizeOutcome(observation.outcome) }),
     evidence_refs: refs(observation.evidence_refs),
   };
 }
@@ -343,9 +366,11 @@ function normalizeGroups(
   return groups
     .map((group) => {
       const observationIds = refs(group.observation_ids);
+
       if (!observationIds.length) {
         throw new TypeError("Empty equivalence group.");
       }
+
       return { observation_ids: observationIds };
     })
     .sort((left, right) =>
@@ -467,6 +492,7 @@ function normalizeQualifiedLineage(
     if (existing) {
       existing.state = state;
       existing.methods.add(text(relation.method));
+
       for (const ref of refs(relation.evidence_refs)) {
         existing.evidenceRefs.add(ref);
       }
@@ -497,6 +523,7 @@ function normalizeQualifiedLineage(
           `${left.left_observation_id}\0${left.right_observation_id}`;
         const rightKey =
           `${right.left_observation_id}\0${right.right_observation_id}`;
+
         return compare(leftKey, rightKey);
       }),
   };
@@ -548,7 +575,11 @@ export function buildQualifiedEvidenceSnapshotV1(
     return { ok: false, code: "INVALID_WINDOW" };
   }
 
-  if (observations.slice(1).some((item) => !sameContext(observations[0]!, item))) {
+  if (
+    observations
+      .slice(1)
+      .some((observation) => !sameContext(observations[0]!, observation))
+  ) {
     return { ok: false, code: "MIXED_EVALUATION_CONTEXT" };
   }
 
@@ -643,7 +674,10 @@ export function buildQualifiedEvidenceSnapshotV1(
 
   const recomputedGroups = normalizeGroups(grouping.equivalence_groups);
 
-  if (JSON.stringify(recomputedGroups) !== JSON.stringify(equivalenceGroups)) {
+  if (
+    JSON.stringify(recomputedGroups) !==
+    JSON.stringify(equivalenceGroups)
+  ) {
     return { ok: false, code: "LINEAGE_MISMATCH" };
   }
 

@@ -83,6 +83,14 @@ describe("Vera Anchor completed execution projection", () => {
       `vera-anchor:execution:mainnet:${JOB_ID}`
     );
     expect(result.observation.subject_binding.role).toBe("executor");
+    expect(result.observation.outcome).toEqual({
+      schema: "ExecutionOutcomeV1",
+      state: "completed",
+      basis: "operational_lifecycle",
+      evidence_refs: [
+        "vera-anchor:result-evidence:9a57b178-1d1c-459a-9a29-dcdf72ca7956",
+      ],
+    });
     expect(result.observation.evidence_refs).toHaveLength(3);
   });
 

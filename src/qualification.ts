@@ -47,6 +47,7 @@ export type QualificationResultV1 =
 const CLAIMS = new Set<QualificationClaimV1>([
   "subject_binding",
   "observation_integrity",
+  "execution_outcome",
 ]);
 
 const FINDING_STATUSES = new Set<QualificationFindingStatusV1>([

@@ -50,6 +50,18 @@ export type TrustScopeV1 = Readonly<{
   task_class?: string;
 }>;
 
+export type ExecutionOutcomeStateV1 =
+  | "completed"
+  | "failed"
+  | "unknown";
+
+export type ExecutionOutcomeV1 = Readonly<{
+  schema: "ExecutionOutcomeV1";
+  state: ExecutionOutcomeStateV1;
+  basis: "operational_lifecycle";
+  evidence_refs: readonly string[];
+}>;
+
 export type TrustObservationKindV1 = "execution";
 
 export type TrustObservationV1 = Readonly<{
@@ -60,6 +72,7 @@ export type TrustObservationV1 = Readonly<{
   occurred_at: string;
   subject_binding: SubjectBindingV1;
   scope: TrustScopeV1;
+  outcome?: ExecutionOutcomeV1;
   evidence_refs: readonly string[];
 }>;
 
@@ -84,7 +97,8 @@ export type EvidenceLineageV1 = Readonly<{
 
 export type QualificationClaimV1 =
   | "subject_binding"
-  | "observation_integrity";
+  | "observation_integrity"
+  | "execution_outcome";
 
 export type QualificationFindingStatusV1 =
   | "pass"

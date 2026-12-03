@@ -7,6 +7,7 @@ import {
   qualifyTrustObservationsV1,
   type EvidenceLineageV1,
   type EvidenceQualificationPolicyV1,
+  type ExecutionOutcomeStateV1,
   type PopulationDeclarationV1,
   type QualificationFindingV1,
   type TrustEvaluationWindowV1,
@@ -16,9 +17,13 @@ import {
 const POLICY: EvidenceQualificationPolicyV1 = {
   schema: "EvidenceQualificationPolicyV1",
   policy_id: "vera-anchor:execution-qualification",
-  policy_version: "1",
+  policy_version: "2",
   allowed_observation_kinds: ["execution"],
-  required_claims: ["subject_binding", "observation_integrity"],
+  required_claims: [
+    "subject_binding",
+    "observation_integrity",
+    "execution_outcome",
+  ],
 };
 
 const WINDOW: TrustEvaluationWindowV1 = {
@@ -28,7 +33,11 @@ const WINDOW: TrustEvaluationWindowV1 = {
   window_end: "2026-11-21T19:00:00.000Z",
 };
 
-function observation(id: string, occurredAt: string): TrustObservationV1 {
+function observation(
+  id: string,
+  occurredAt: string,
+  outcome: ExecutionOutcomeStateV1 = "completed"
+): TrustObservationV1 {
   return {
     schema: "TrustObservationV1",
     observation_id: id,
@@ -56,6 +65,12 @@ function observation(id: string, occurredAt: string): TrustObservationV1 {
         id: "mainnet",
       },
     },
+    outcome: {
+      schema: "ExecutionOutcomeV1",
+      state: outcome,
+      basis: "operational_lifecycle",
+      evidence_refs: ["fixture:outcome"],
+    },
     evidence_refs: ["fixture:evidence"],
   };
 }
@@ -78,36 +93,56 @@ function findings(id: string): readonly QualificationFindingV1[] {
       method: "fixture",
       evidence_refs: ["fixture:verification"],
     },
+    {
+      schema: "QualificationFindingV1",
+      observation_id: id,
+      claim: "execution_outcome",
+      status: "pass",
+      method: "fixture",
+      evidence_refs: ["fixture:verification"],
+    },
   ];
 }
 
 function build(
-  declaration: PopulationDeclarationV1
+  declaration: PopulationDeclarationV1,
+  outcomes: readonly ExecutionOutcomeStateV1[] = [
+    "completed",
+    "completed",
+  ],
+  provenSame = true,
+  policy: EvidenceQualificationPolicyV1 = POLICY
 ) {
-  const observations = [
-    observation("obs-a", "2026-11-21T18:00:00.000Z"),
-    observation("obs-b", "2026-11-21T18:30:00.000Z"),
-  ];
+  const observations = outcomes.map((outcome, index) =>
+    observation(
+      `obs-${String.fromCharCode(97 + index)}`,
+      `2026-11-21T18:${String(index * 10).padStart(2, "0")}:00.000Z`,
+      outcome
+    )
+  );
 
   const lineage: EvidenceLineageV1 = {
     schema: "EvidenceLineageV1",
-    relations: [
-      {
-        schema: "EvidenceLineageRelationV1",
-        left_observation_id: "obs-a",
-        right_observation_id: "obs-b",
-        state: "proven_same",
-        method: "fixture",
-        evidence_refs: ["fixture:lineage"],
-      },
-    ],
+    relations:
+      provenSame && observations.length === 2
+        ? [
+            {
+              schema: "EvidenceLineageRelationV1",
+              left_observation_id: observations[0]!.observation_id,
+              right_observation_id: observations[1]!.observation_id,
+              state: "proven_same",
+              method: "fixture",
+              evidence_refs: ["fixture:lineage"],
+            },
+          ]
+        : [],
   };
 
   const qualification = qualifyTrustObservationsV1(
     observations,
     lineage,
-    [...findings("obs-a"), ...findings("obs-b")],
-    POLICY
+    observations.flatMap((item) => findings(item.observation_id)),
+    policy
   );
 
   const population = buildPopulationStatementV1(
@@ -121,7 +156,7 @@ function build(
   const snapshot = buildQualifiedEvidenceSnapshotV1({
     observations,
     lineage,
-    policy: POLICY,
+    policy,
     qualification,
     population: population.population,
     window: WINDOW,
@@ -133,7 +168,7 @@ function build(
 }
 
 describe("Vera Anchor signal extraction", () => {
-  it("extracts exact assurance signals from provider-complete evidence", () => {
+  it("extracts quality and assurance signals from provider-complete evidence", () => {
     const snapshot = build({
       schema: "PopulationDeclarationV1",
       basis: "provider_complete",
@@ -154,9 +189,9 @@ describe("Vera Anchor signal extraction", () => {
         population_basis: "provider_complete",
         signals: [
           {
-            id: "evidence.population_coverage",
+            id: "veraanchor.evidence.population_coverage",
             category: "assurance",
-            status: "available",
+            status: "ok",
             value: {
               kind: "ratio",
               numerator: 98,
@@ -165,9 +200,9 @@ describe("Vera Anchor signal extraction", () => {
             basis: "observed_events_over_eligible_events",
           },
           {
-            id: "evidence.qualified_observation_ratio",
+            id: "veraanchor.evidence.qualified_observation_ratio",
             category: "assurance",
-            status: "available",
+            status: "ok",
             value: {
               kind: "ratio",
               numerator: 2,
@@ -176,9 +211,33 @@ describe("Vera Anchor signal extraction", () => {
             basis: "qualified_observations_over_projected_observations",
           },
           {
-            id: "evidence.qualified_equivalence_group_count",
+            id: "veraanchor.execution.outcome_coverage",
+            category: "assurance",
+            status: "ok",
+            value: {
+              kind: "ratio",
+              numerator: 1,
+              denominator: 1,
+            },
+            basis:
+              "outcome_qualified_terminal_groups_over_qualified_equivalence_groups",
+          },
+          {
+            id: "veraanchor.execution.operational_completion_ratio",
+            category: "quality",
+            status: "ok",
+            value: {
+              kind: "ratio",
+              numerator: 1,
+              denominator: 1,
+            },
+            basis:
+              "completed_terminal_groups_over_qualified_terminal_groups",
+          },
+          {
+            id: "veraanchor.evidence.qualified_equivalence_group_count",
             category: "diagnostic",
-            status: "available",
+            status: "ok",
             value: {
               kind: "count",
               value: 1,
@@ -186,16 +245,56 @@ describe("Vera Anchor signal extraction", () => {
             basis: "proven_same_equivalence_groups",
           },
           {
-            id: "evidence.collapsed_observation_count",
+            id: "veraanchor.evidence.collapsed_observation_count",
             category: "diagnostic",
-            status: "available",
+            status: "ok",
             value: {
               kind: "count",
               value: 1,
             },
-            basis: "qualified_observations_minus_equivalence_groups",
+            basis:
+              "qualified_observations_minus_equivalence_groups",
           },
         ],
+      },
+    });
+  });
+
+  it("counts failed execution outcomes against operational completion", () => {
+    const snapshot = build(
+      {
+        schema: "PopulationDeclarationV1",
+        basis: "provider_complete",
+        eligible_events: 2,
+        observed_events: 2,
+        method: "fixture",
+        evidence_refs: ["fixture:population"],
+      },
+      ["completed", "failed"],
+      false
+    );
+
+    const result = extractVeraAnchorSignalsV1(snapshot);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.signal_snapshot.signals[2]).toMatchObject({
+      id: "veraanchor.execution.outcome_coverage",
+      status: "ok",
+      value: {
+        kind: "ratio",
+        numerator: 2,
+        denominator: 2,
+      },
+    });
+    expect(result.signal_snapshot.signals[3]).toMatchObject({
+      id: "veraanchor.execution.operational_completion_ratio",
+      status: "ok",
+      value: {
+        kind: "ratio",
+        numerator: 1,
+        denominator: 2,
       },
     });
   });
@@ -216,31 +315,76 @@ describe("Vera Anchor signal extraction", () => {
     if (!result.ok) return;
 
     expect(result.signal_snapshot.signals[0]).toEqual({
-      id: "evidence.population_coverage",
+      id: "veraanchor.evidence.population_coverage",
       category: "assurance",
-      status: "unavailable",
+      status: "missing",
       reason_code: "POPULATION_NOT_COMPLETE",
     });
   });
 
-  it("does not infer population coverage from unknown population", () => {
-    const snapshot = build({
-      schema: "PopulationDeclarationV1",
-      basis: "unknown",
-      eligible_events: null,
-      observed_events: null,
-      method: "fixture",
-      evidence_refs: ["fixture:population"],
-    });
+  it("does not score outcomes that were not explicitly qualified", () => {
+    const policy: EvidenceQualificationPolicyV1 = {
+      ...POLICY,
+      policy_version: "1",
+      required_claims: [
+        "subject_binding",
+        "observation_integrity",
+      ],
+    };
+
+    const snapshot = build(
+      {
+        schema: "PopulationDeclarationV1",
+        basis: "submitted_sample",
+        eligible_events: null,
+        observed_events: 2,
+        method: "fixture",
+        evidence_refs: ["fixture:population"],
+      },
+      ["completed", "completed"],
+      false,
+      policy
+    );
 
     const result = extractVeraAnchorSignalsV1(snapshot);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
-    expect(result.signal_snapshot.signals[0]).toMatchObject({
-      status: "unavailable",
-      reason_code: "POPULATION_NOT_COMPLETE",
+    expect(result.signal_snapshot.signals[2]).toMatchObject({
+      id: "veraanchor.execution.outcome_coverage",
+      status: "ok",
+      value: {
+        kind: "ratio",
+        numerator: 0,
+        denominator: 2,
+      },
+    });
+    expect(result.signal_snapshot.signals[3]).toEqual({
+      id: "veraanchor.execution.operational_completion_ratio",
+      category: "quality",
+      status: "missing",
+      reason_code: "NO_QUALIFIED_TERMINAL_OUTCOMES",
+    });
+  });
+
+  it("fails closed on conflicting qualified outcomes for the same event", () => {
+    const snapshot = build(
+      {
+        schema: "PopulationDeclarationV1",
+        basis: "provider_complete",
+        eligible_events: 1,
+        observed_events: 1,
+        method: "fixture",
+        evidence_refs: ["fixture:population"],
+      },
+      ["completed", "failed"],
+      true
+    );
+
+    expect(extractVeraAnchorSignalsV1(snapshot)).toEqual({
+      ok: false,
+      code: "CONFLICTING_EQUIVALENT_OUTCOMES",
     });
   });
 

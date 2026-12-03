@@ -1,22 +1,31 @@
 // ============================================================================
 // File: src/signals.ts
 // Purpose:
-//   Extract deterministic raw assurance signals from qualified evidence snapshots.
+//   Extract deterministic raw trust signals from qualified evidence snapshots.
 // ============================================================================
 
 import { computeDomainSeparatedSha3_512V1 } from "./canonical.js";
+import type {
+  ExecutionOutcomeStateV1,
+  ObservationQualificationDecisionV1,
+} from "./contracts.js";
 import {
   QUALIFIED_EVIDENCE_SNAPSHOT_DOMAIN_SEPARATOR_V1,
   type QualifiedEvidenceSnapshotV1,
 } from "./snapshot.js";
 
 export type VeraAnchorSignalIdV1 =
-  | "evidence.population_coverage"
-  | "evidence.qualified_observation_ratio"
-  | "evidence.qualified_equivalence_group_count"
-  | "evidence.collapsed_observation_count";
+  | "veraanchor.evidence.population_coverage"
+  | "veraanchor.evidence.qualified_observation_ratio"
+  | "veraanchor.execution.outcome_coverage"
+  | "veraanchor.execution.operational_completion_ratio"
+  | "veraanchor.evidence.qualified_equivalence_group_count"
+  | "veraanchor.evidence.collapsed_observation_count";
 
-export type VeraAnchorSignalCategoryV1 = "assurance" | "diagnostic";
+export type VeraAnchorSignalCategoryV1 =
+  | "quality"
+  | "assurance"
+  | "diagnostic";
 
 export type VeraAnchorRatioSignalValueV1 = Readonly<{
   kind: "ratio";
@@ -33,21 +42,25 @@ export type VeraAnchorSignalValueV1 =
   | VeraAnchorRatioSignalValueV1
   | VeraAnchorCountSignalValueV1;
 
+export type VeraAnchorSignalMissingReasonV1 =
+  | "POPULATION_NOT_COMPLETE"
+  | "ELIGIBLE_POPULATION_EMPTY"
+  | "NO_QUALIFIED_EQUIVALENCE_GROUPS"
+  | "NO_QUALIFIED_TERMINAL_OUTCOMES";
+
 export type VeraAnchorSignalV1 =
   | Readonly<{
       id: VeraAnchorSignalIdV1;
       category: VeraAnchorSignalCategoryV1;
-      status: "available";
+      status: "ok";
       value: VeraAnchorSignalValueV1;
       basis: string;
     }>
   | Readonly<{
       id: VeraAnchorSignalIdV1;
       category: VeraAnchorSignalCategoryV1;
-      status: "unavailable";
-      reason_code:
-        | "POPULATION_NOT_COMPLETE"
-        | "ELIGIBLE_POPULATION_EMPTY";
+      status: "missing";
+      reason_code: VeraAnchorSignalMissingReasonV1;
     }>;
 
 export type VeraAnchorSignalSnapshotV1 = Readonly<{
@@ -60,7 +73,8 @@ export type VeraAnchorSignalSnapshotV1 = Readonly<{
 
 export type VeraAnchorSignalExtractionFailureCodeV1 =
   | "INVALID_SNAPSHOT"
-  | "SNAPSHOT_DIGEST_MISMATCH";
+  | "SNAPSHOT_DIGEST_MISMATCH"
+  | "CONFLICTING_EQUIVALENT_OUTCOMES";
 
 export type VeraAnchorSignalExtractionResultV1 =
   | Readonly<{
@@ -80,6 +94,16 @@ function validDigest(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{128}$/.test(value);
 }
 
+function hasPassedOutcomeClaim(
+  decision: ObservationQualificationDecisionV1
+): boolean {
+  return decision.claims.some(
+    (claim) =>
+      claim.claim === "execution_outcome" &&
+      claim.status === "pass"
+  );
+}
+
 function populationCoverageSignal(
   basis: VeraAnchorSignalSnapshotV1["population_basis"],
   eligible: number | null,
@@ -87,26 +111,26 @@ function populationCoverageSignal(
 ): VeraAnchorSignalV1 {
   if (basis !== "provider_complete") {
     return {
-      id: "evidence.population_coverage",
+      id: "veraanchor.evidence.population_coverage",
       category: "assurance",
-      status: "unavailable",
+      status: "missing",
       reason_code: "POPULATION_NOT_COMPLETE",
     };
   }
 
   if (eligible === null || observed === null || eligible === 0) {
     return {
-      id: "evidence.population_coverage",
+      id: "veraanchor.evidence.population_coverage",
       category: "assurance",
-      status: "unavailable",
+      status: "missing",
       reason_code: "ELIGIBLE_POPULATION_EMPTY",
     };
   }
 
   return {
-    id: "evidence.population_coverage",
+    id: "veraanchor.evidence.population_coverage",
     category: "assurance",
-    status: "available",
+    status: "ok",
     value: {
       kind: "ratio",
       numerator: observed,
@@ -158,15 +182,154 @@ export function extractVeraAnchorSignalsV1(
     !safeCount(population.qualified_equivalence_groups) ||
     !safeCount(population.collapsed_observations) ||
     population.projected_observations === 0 ||
-    population.qualified_observations > population.projected_observations ||
+    population.qualified_observations >
+      population.projected_observations ||
     population.qualified_equivalence_groups >
       population.qualified_observations ||
     population.collapsed_observations !==
       population.qualified_observations -
-        population.qualified_equivalence_groups
+        population.qualified_equivalence_groups ||
+    population.qualified_observations !==
+      payload.qualified_observations.length ||
+    population.qualified_equivalence_groups !==
+      payload.equivalence_groups.length
   ) {
     return { ok: false, code: "INVALID_SNAPSHOT" };
   }
+
+  const observations = new Map(
+    payload.qualified_observations.map((observation) => [
+      observation.observation_id,
+      observation,
+    ])
+  );
+
+  const decisions = new Map(
+    payload.qualification_decisions.map((decision) => [
+      decision.observation_id,
+      decision,
+    ])
+  );
+
+  if (
+    observations.size !== payload.qualified_observations.length ||
+    decisions.size !== payload.qualification_decisions.length
+  ) {
+    return { ok: false, code: "INVALID_SNAPSHOT" };
+  }
+
+  const groupedIds = new Set<string>();
+  let terminalGroups = 0;
+  let completedGroups = 0;
+
+  for (const group of payload.equivalence_groups) {
+    if (!group.observation_ids.length) {
+      return { ok: false, code: "INVALID_SNAPSHOT" };
+    }
+
+    const states = new Set<ExecutionOutcomeStateV1>();
+
+    for (const id of group.observation_ids) {
+      if (groupedIds.has(id)) {
+        return { ok: false, code: "INVALID_SNAPSHOT" };
+      }
+      groupedIds.add(id);
+
+      const observation = observations.get(id);
+      const decision = decisions.get(id);
+
+      if (
+        !observation ||
+        !decision ||
+        decision.status !== "qualified"
+      ) {
+        return { ok: false, code: "INVALID_SNAPSHOT" };
+      }
+
+      if (!hasPassedOutcomeClaim(decision)) continue;
+
+      if (
+        !observation.outcome ||
+        observation.outcome.schema !== "ExecutionOutcomeV1" ||
+        observation.outcome.basis !== "operational_lifecycle"
+      ) {
+        return { ok: false, code: "INVALID_SNAPSHOT" };
+      }
+
+      if (
+        observation.outcome.state !== "completed" &&
+        observation.outcome.state !== "failed" &&
+        observation.outcome.state !== "unknown"
+      ) {
+        return { ok: false, code: "INVALID_SNAPSHOT" };
+      }
+
+      if (observation.outcome.state !== "unknown") {
+        states.add(observation.outcome.state);
+      }
+    }
+
+    if (states.size > 1) {
+      return {
+        ok: false,
+        code: "CONFLICTING_EQUIVALENT_OUTCOMES",
+      };
+    }
+
+    const state = [...states][0];
+    if (!state) continue;
+
+    terminalGroups += 1;
+    if (state === "completed") completedGroups += 1;
+  }
+
+  if (groupedIds.size !== observations.size) {
+    return { ok: false, code: "INVALID_SNAPSHOT" };
+  }
+
+  const groups = payload.equivalence_groups.length;
+
+  const outcomeCoverage: VeraAnchorSignalV1 =
+    groups === 0
+      ? {
+          id: "veraanchor.execution.outcome_coverage",
+          category: "assurance",
+          status: "missing",
+          reason_code: "NO_QUALIFIED_EQUIVALENCE_GROUPS",
+        }
+      : {
+          id: "veraanchor.execution.outcome_coverage",
+          category: "assurance",
+          status: "ok",
+          value: {
+            kind: "ratio",
+            numerator: terminalGroups,
+            denominator: groups,
+          },
+          basis:
+            "outcome_qualified_terminal_groups_over_qualified_equivalence_groups",
+        };
+
+  const completionRatio: VeraAnchorSignalV1 =
+    terminalGroups === 0
+      ? {
+          id: "veraanchor.execution.operational_completion_ratio",
+          category: "quality",
+          status: "missing",
+          reason_code: "NO_QUALIFIED_TERMINAL_OUTCOMES",
+        }
+      : {
+          id: "veraanchor.execution.operational_completion_ratio",
+          category: "quality",
+          status: "ok",
+          value: {
+            kind: "ratio",
+            numerator: completedGroups,
+            denominator: terminalGroups,
+          },
+          basis:
+            "completed_terminal_groups_over_qualified_terminal_groups",
+        };
 
   return {
     ok: true,
@@ -182,20 +345,23 @@ export function extractVeraAnchorSignalsV1(
           population.observed_events
         ),
         {
-          id: "evidence.qualified_observation_ratio",
+          id: "veraanchor.evidence.qualified_observation_ratio",
           category: "assurance",
-          status: "available",
+          status: "ok",
           value: {
             kind: "ratio",
             numerator: population.qualified_observations,
             denominator: population.projected_observations,
           },
-          basis: "qualified_observations_over_projected_observations",
+          basis:
+            "qualified_observations_over_projected_observations",
         },
+        outcomeCoverage,
+        completionRatio,
         {
-          id: "evidence.qualified_equivalence_group_count",
+          id: "veraanchor.evidence.qualified_equivalence_group_count",
           category: "diagnostic",
-          status: "available",
+          status: "ok",
           value: {
             kind: "count",
             value: population.qualified_equivalence_groups,
@@ -203,14 +369,15 @@ export function extractVeraAnchorSignalsV1(
           basis: "proven_same_equivalence_groups",
         },
         {
-          id: "evidence.collapsed_observation_count",
+          id: "veraanchor.evidence.collapsed_observation_count",
           category: "diagnostic",
-          status: "available",
+          status: "ok",
           value: {
             kind: "count",
             value: population.collapsed_observations,
           },
-          basis: "qualified_observations_minus_equivalence_groups",
+          basis:
+            "qualified_observations_minus_equivalence_groups",
         },
       ],
     },

@@ -40,6 +40,12 @@ const SAGE_EXECUTION_OBSERVATION = {
       version: "1.0.2",
     },
   },
+  outcome: {
+    schema: "ExecutionOutcomeV1",
+    state: "completed",
+    basis: "operational_lifecycle",
+    evidence_refs: ["va:result-evidence:1"],
+  },
   evidence_refs: [
     "va:execution-binding:1",
     "va:execution-acceptance:1",
@@ -68,5 +74,14 @@ describe("trust contracts", () => {
       id: "mainnet",
     });
     expect(SAGE_EXECUTION_OBSERVATION.scope.capability?.namespace).toBe("hcs26");
+  });
+
+  it("represents execution outcome as operational lifecycle evidence", () => {
+    expect(SAGE_EXECUTION_OBSERVATION.outcome).toEqual({
+      schema: "ExecutionOutcomeV1",
+      state: "completed",
+      basis: "operational_lifecycle",
+      evidence_refs: ["va:result-evidence:1"],
+    });
   });
 });

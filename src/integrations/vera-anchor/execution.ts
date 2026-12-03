@@ -215,6 +215,14 @@ export function projectVeraAnchorCompletedExecutionObservationV1(
       event_id: eventId,
       kind: "execution",
       occurred_at: sealedAt,
+      outcome: {
+        schema: "ExecutionOutcomeV1",
+        state: "completed",
+        basis: "operational_lifecycle",
+        evidence_refs: [
+          evidenceRef("result-evidence", resultEvidenceId),
+        ],
+      },
       subject_binding: {
         schema: "SubjectBindingV1",
         subject: {
